@@ -123,7 +123,10 @@ def fetch_url_bytes(
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("blocked host")
     if check is not None:
+        started = time.monotonic()
         check(url)
+        # The check has its own time limit; it does not use up this one.
+        deadline += time.monotonic() - started
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     last_error: Exception | None = None
     sock = None
