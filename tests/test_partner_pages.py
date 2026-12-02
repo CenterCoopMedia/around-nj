@@ -1,4 +1,4 @@
-"""Partner page dates come from the page, and credit run-outs notify once."""
+"""Partner page dates come from the page, and refused sites stay untouched."""
 
 import http.server
 import json
@@ -87,7 +87,7 @@ def run_scraper(monkeypatch, tmp_path, homes):
     return json.loads((tmp_path / "o.json").read_text())["results"]
 
 
-def test_credit_run_out_keeps_the_mark_until_credits_return(monkeypatch, tmp_path):
+def test_credit_run_out_skips_the_remaining_sites(monkeypatch, tmp_path):
     out = {"ok": False, "stories": [], "error": scrape.NO_CREDITS}
     good = {
         "ok": True,
@@ -101,9 +101,11 @@ def test_credit_run_out_keeps_the_mark_until_credits_return(monkeypatch, tmp_pat
         {"https://a.example.org": out, "https://b.example.org": good},
     )
     assert mark.exists()
+    notified = tmp_path / "logs" / "firecrawl-credits-out.notified"
+    notified.touch()
     assert [block["error"] for block in results] == [scrape.NO_CREDITS] * 2
     results = run_scraper(monkeypatch, tmp_path, {"https://a.example.org": good})
-    assert not mark.exists()
+    assert not mark.exists() and not notified.exists()
     assert results[0]["stories"][0]["published"] == "2026-12-01T16:00:00Z"
 
 

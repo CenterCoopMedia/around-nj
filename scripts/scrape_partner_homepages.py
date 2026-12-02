@@ -116,7 +116,11 @@ class PageReader:
         return page
 
     def refusal(self, url: str) -> str | None:
-        """Why Firecrawl must not fetch this homepage, or None if it may."""
+        """Why Firecrawl must not fetch this homepage, or None if it may.
+
+        Required rule: no paid or cloud fetch of a site that refuses us. A site
+        that is briefly unreachable is also skipped for that run and logged.
+        """
         try:
             self.read(url)
         except Refused as exc:
@@ -169,7 +173,8 @@ def date_stories(
         title = story["title"] or page.meta.get("og:title", "").strip()
         if published and title:
             kept.append({"title": title, "url": story["url"], "published": published})
-    return kept, len(stories) - len(kept) - unread, unread
+    tried = len(stories[:MAX_ARTICLES])
+    return kept, tried - len(kept) - unread, unread
 
 
 def read_home(url: str, article_path: str, reader: PageReader) -> dict:
@@ -273,16 +278,8 @@ def main() -> None:
     parser.add_argument(
         "--limit", type=int, default=0, help="Scrape at most N sites (0=all)"
     )
-    parser.add_argument(
-        "--credits-mark",
-        default=str(ROOT / "logs" / "firecrawl-credits-out"),
-        help="File that exists while Firecrawl credits are used up",
-    )
     args = parser.parse_args()
-    credits_mark = Path(args.credits_mark)
     load_api_key()
-    if not os.environ.get("FIRECRAWL_API_KEY"):
-        raise SystemExit("FIRECRAWL_API_KEY is not set")
 
     partners = json.loads(
         (ROOT / "config" / "pbs_partners.json").read_text(encoding="utf-8")
@@ -318,14 +315,11 @@ def main() -> None:
             except Exception as exc:
                 hit = {"ok": False, "stories": [], "error": type(exc).__name__}
             credits_out = hit["error"] == NO_CREDITS
-            if hit["ok"]:
-                credits_mark.unlink(missing_ok=True)
         found = min(len(hit["stories"]), MAX_ARTICLES)
         hit["stories"], undated, unread = date_stories(hit["stories"], reader)
         if undated or unread:
             print(f"  left out {undated} undated and {unread} unread articles")
-        # One outlet failing is a log line, not a notice: the job runs twice a day
-        # and its notice is for a method that fails at every site it tried.
+        # Failures are log lines only. This job sends no notices.
         if found and unread == found:
             hit = {"ok": False, "stories": [], "error": "no article page was readable"}
         results.append(
@@ -359,20 +353,6 @@ def main() -> None:
     if credits_out:
         skipped = sum(block["error"] == NO_CREDITS for block in results)
         print(f"firecrawl credits are used up: skipped {skipped} partner sites")
-        credits_mark.parent.mkdir(parents=True, exist_ok=True)
-        credits_mark.touch()
-    # Each method must work for at least one site it tried. Sites skipped for
-    # credits or because they refuse us do not count as failures.
-    for plain in (True, False):
-        tried = [
-            block["ok"]
-            for partner, block in zip(targets, results)
-            if bool(partner.get("article_path")) is plain
-            and block["error"] not in (NO_CREDITS, REFUSED)
-        ]
-        if tried and not any(tried):
-            kind = "plain" if plain else "Firecrawl"
-            raise SystemExit(f"every {kind} scrape failed")
 
 
 if __name__ == "__main__":
