@@ -31,7 +31,9 @@ A row that also sets `"article_path"` is read by plain fetch, with no Firecrawl 
 
 Every headline from a homepage needs a date from its own article page (`article:published_time` or `datePublished`). The job reads those pages with the builder's named user agent, follows `robots.txt`, and pauses one second between requests. An item without a date is left out. Firecrawl supplies titles and links only.
 
-When Firecrawl credits run out, the job skips the remaining Firecrawl sites, writes one log line, and creates `logs/firecrawl-credits-out`. The first run that creates the file sends one notice. The next successful Firecrawl scrape removes it.
+When Firecrawl credits run out, the job skips the remaining Firecrawl sites, writes one log line, and creates `logs/firecrawl-credits-out`. One notice is sent while that file exists; a failed delivery is tried again on the next run. The next successful Firecrawl scrape removes the file.
+
+Firecrawl is called only for a homepage that our own plain fetch can read and that `robots.txt` allows. A site that refuses us (403, 402 or robots) is skipped.
 
 Skip Facebook pages, scanners, and outlets with no public homepage for now. Firecrawl is authenticated on officejawn via `FIRECRAWL_API_KEY` / `pass claude/api/firecrawl`.
 

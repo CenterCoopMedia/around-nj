@@ -100,6 +100,9 @@ def test_credit_notice_is_sent_once(tmp_path):
         "AROUND_NJ_PUBLISH": "0",
         "TEST_NOTICES": str(notices),
     }
+    notifier.write_text("#!/bin/sh\nexit 1\n")
+    subprocess.run(["bash", str(entry)], env=env, check=True, timeout=10)
+    notifier.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_NOTICES"\n')
     for _ in range(2):
         subprocess.run(["bash", str(entry)], env=env, check=True, timeout=10)
     messages = notices.read_text().splitlines()

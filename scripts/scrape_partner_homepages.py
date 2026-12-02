@@ -37,6 +37,7 @@ TIMEOUT_SECONDS = 120
 MAX_ARTICLES = 15
 PAUSE_SECONDS = 1.0
 NO_CREDITS = "no firecrawl credits"
+REFUSED = "site refuses our fetch"
 JSON_LD_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
 
 
@@ -106,6 +107,15 @@ class PageReader:
         page.feed(body.decode("utf-8", "replace"))
         return page
 
+    def readable(self, url: str) -> bool:
+        """Firecrawl must not fetch a site that refuses our own client."""
+        try:
+            self.read(url)
+        except Exception as exc:
+            print(f"  not sent to Firecrawl: {exc}"[:200], flush=True)
+            return False
+        return True
+
 
 def page_published(page: PageParser) -> str | None:
     """Return the article page's own publication date, or None."""
@@ -132,20 +142,24 @@ def article_links(page: PageParser, home: str, article_path: str) -> list[str]:
     return found
 
 
-def date_stories(stories: list[dict], reader: PageReader) -> tuple[list[dict], int]:
-    """Keep stories whose article page gives a date; count the others."""
+def date_stories(
+    stories: list[dict], reader: PageReader
+) -> tuple[list[dict], int, int]:
+    """Keep stories with a date on the article page; count undated and unread."""
     kept = []
+    unread = 0
     for story in stories[:MAX_ARTICLES]:
         try:
             page = reader.read(story["url"])
             published = page_published(page)
         except Exception as exc:
-            print(f"    no date: {story['url']} ({exc})"[:200], flush=True)
+            unread += 1
+            print(f"    unread: {story['url']} ({exc})"[:200], flush=True)
             continue
         title = story["title"] or page.meta.get("og:title", "").strip()
         if published and title:
             kept.append({"title": title, "url": story["url"], "published": published})
-    return kept, len(stories) - len(kept)
+    return kept, len(stories) - len(kept) - unread, unread
 
 
 def read_home(url: str, article_path: str, reader: PageReader) -> dict:
@@ -284,6 +298,8 @@ def main() -> None:
         print(f"scrape {partner['org']}: {url}", flush=True)
         if article_path:
             hit = read_home(url, article_path, reader)
+        elif not reader.readable(url):
+            hit = {"ok": False, "stories": [], "error": REFUSED}
         elif credits_out:
             hit = {"ok": False, "stories": [], "error": NO_CREDITS}
         else:
@@ -294,9 +310,12 @@ def main() -> None:
             credits_out = hit["error"] == NO_CREDITS
             if hit["ok"]:
                 credits_mark.unlink(missing_ok=True)
-        hit["stories"], undated = date_stories(hit["stories"], reader)
-        if undated:
-            print(f"  left out {undated} without a date on the article page")
+        found = min(len(hit["stories"]), MAX_ARTICLES)
+        hit["stories"], undated, unread = date_stories(hit["stories"], reader)
+        if undated or unread:
+            print(f"  left out {undated} undated and {unread} unread articles")
+        if found and unread == found:
+            hit = {"ok": False, "stories": [], "error": "no article page was readable"}
         results.append(
             {
                 "org": partner["org"],
@@ -330,14 +349,14 @@ def main() -> None:
         print(f"firecrawl credits are used up: skipped {skipped} partner sites")
         credits_mark.parent.mkdir(parents=True, exist_ok=True)
         credits_mark.touch()
-    # Each method must work for at least one site. Sites skipped for credits have
-    # their own notice in run_around_nj_refresh.sh and do not count as failures.
+    # Each method must work for at least one site it tried. Sites skipped for
+    # credits or because they refuse us do not count as failures.
     for plain in (True, False):
         tried = [
             block["ok"]
             for partner, block in zip(targets, results)
             if bool(partner.get("article_path")) is plain
-            and block["error"] != NO_CREDITS
+            and block["error"] not in (NO_CREDITS, REFUSED)
         ]
         if tried and not any(tried):
             kind = "plain" if plain else "Firecrawl"

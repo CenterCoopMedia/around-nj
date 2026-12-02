@@ -112,6 +112,23 @@ def test_one_bad_page_date_does_not_stop_the_run(monkeypatch):
     pages = {"https://a.example.org/1": bad, "https://a.example.org/2": ARTICLE}
     monkeypatch.setattr(scrape.PageReader, "read", lambda self, url: parsed(pages[url]))
     stories = [{"title": "T", "url": url} for url in pages]
-    kept, left_out = scrape.date_stories(stories, scrape.PageReader())
+    kept, undated, unread = scrape.date_stories(stories, scrape.PageReader())
     assert [story["url"] for story in kept] == ["https://a.example.org/2"]
-    assert left_out == 1
+    assert (undated, unread) == (0, 1)
+
+
+def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path):
+    def refuse(self, url):
+        raise ValueError("http 403")
+
+    partner = [{"org": "A", "scrape": "https://a.example.org"}]
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "pbs_partners.json").write_text(json.dumps(partner))
+    monkeypatch.setattr(scrape, "ROOT", tmp_path)
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test")
+    monkeypatch.setattr(scrape, "scrape_home", lambda *_: pytest.fail("called"))
+    monkeypatch.setattr(scrape.PageReader, "read", refuse)
+    monkeypatch.setattr(sys, "argv", ["scrape", "--output", str(tmp_path / "o.json")])
+    scrape.main()
+    result = json.loads((tmp_path / "o.json").read_text())["results"][0]
+    assert result["error"] == scrape.REFUSED
