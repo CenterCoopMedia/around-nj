@@ -81,7 +81,8 @@ class PageReader:
     def __init__(self) -> None:
         self.robots: dict[str, RobotFileParser | None] = {}
 
-    def allowed(self, url: str) -> bool:
+    def check(self, url: str) -> None:
+        """Raise unless the host's robots.txt allows this URL."""
         parts = urlparse(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         if origin not in self.robots:
@@ -100,13 +101,12 @@ class PageReader:
         rules = self.robots[origin]
         if rules is None:
             raise ValueError("robots.txt unavailable")
-        return rules.can_fetch(UA, url)
+        if not rules.can_fetch(UA, url):
+            raise Refused("robots.txt refuses")
 
     def read(self, url: str) -> PageParser:
-        if not self.allowed(url):
-            raise Refused("robots.txt refuses")
         time.sleep(PAUSE_SECONDS)
-        status, body = fetch_url_bytes(url)
+        status, body = fetch_url_bytes(url, check=self.check)
         if status in (401, 402, 403, 451):
             raise Refused(f"http {status}")
         if status != 200:
@@ -269,6 +269,18 @@ def scrape_home(url: str, schema: Path) -> dict:
         return {"ok": True, "stories": stories, "error": None}
 
 
+def write_results(out: Path, results: list[dict]) -> None:
+    """Write after each partner, so a timeout keeps the completed ones."""
+    payload = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "results": results,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -296,6 +308,7 @@ def main() -> None:
     if args.limit:
         targets = targets[: args.limit]
 
+    out = Path(args.output)
     results = []
     reader = PageReader()
     credits_out = False
@@ -339,20 +352,14 @@ def main() -> None:
             + (f" ({hit['error']})" if hit["error"] else ""),
             flush=True,
         )
+        write_results(out, results)
 
-    payload = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "results": results,
-    }
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    tmp.replace(out)
     print(f"wrote {out}")
     if credits_out:
         skipped = sum(block["error"] == NO_CREDITS for block in results)
         print(f"firecrawl credits are used up: skipped {skipped} partner sites")
+    if targets and not any(block["ok"] for block in results):
+        raise SystemExit("every configured scrape failed")
 
 
 if __name__ == "__main__":

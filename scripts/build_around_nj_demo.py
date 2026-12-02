@@ -112,8 +112,9 @@ def remaining_timeout(deadline: float) -> float:
 
 
 def fetch_url_bytes(
-    url: str, hops: int = 0, deadline: float | None = None
+    url: str, hops: int = 0, deadline: float | None = None, check=None
 ) -> tuple[int, bytes]:
+    """Fetch a URL. check(url) runs before each hop and may raise to stop it."""
     if hops > MAX_REDIRECTS:
         raise ValueError("too many redirects")
     if deadline is None:
@@ -121,6 +122,8 @@ def fetch_url_bytes(
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("blocked host")
+    if check is not None:
+        check(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     last_error: Exception | None = None
     sock = None
@@ -168,7 +171,7 @@ def fetch_url_bytes(
             location = response.getheader("Location")
             if not location:
                 raise ValueError("redirect without location")
-            return fetch_url_bytes(urljoin(url, location), hops + 1, deadline)
+            return fetch_url_bytes(urljoin(url, location), hops + 1, deadline, check)
         chunks: list[bytes] = []
         size = 0
         # At the end of a "Connection: close" body, http.client closes the

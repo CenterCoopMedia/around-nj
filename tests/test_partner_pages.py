@@ -89,18 +89,14 @@ def run_scraper(monkeypatch, tmp_path, homes):
 
 def test_credit_run_out_skips_the_remaining_sites(monkeypatch, tmp_path):
     out = {"ok": False, "stories": [], "error": scrape.NO_CREDITS}
-    good = {
-        "ok": True,
-        "stories": [{"title": "T", "url": "https://a.example.org/1"}],
-        "error": None,
-    }
-    results = run_scraper(
-        monkeypatch,
-        tmp_path,
-        {"https://a.example.org": out, "https://b.example.org": good},
-    )
-    assert [block["error"] for block in results] == [scrape.NO_CREDITS] * 2
-    results = run_scraper(monkeypatch, tmp_path, {"https://a.example.org": good})
+
+    def good(url):
+        stories = [{"title": "T", "url": f"{url}/1"}]
+        return {"ok": True, "stories": stories, "error": None}
+
+    a, b, c = (f"https://{name}.example.org" for name in "abc")
+    results = run_scraper(monkeypatch, tmp_path, {a: good(a), b: out, c: good(c)})
+    assert [block["error"] for block in results] == [None] + [scrape.NO_CREDITS] * 2
     assert results[0]["stories"][0]["published"] == "2026-12-01T16:00:00Z"
 
 
@@ -127,6 +123,39 @@ def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path, r
     monkeypatch.setattr(scrape, "scrape_home", lambda *_: pytest.fail("called"))
     monkeypatch.setattr(scrape.PageReader, "read", refuse)
     monkeypatch.setattr(sys, "argv", ["scrape", "--output", str(tmp_path / "o.json")])
-    scrape.main()
+    with pytest.raises(SystemExit, match="every configured scrape failed"):
+        scrape.main()
     result = json.loads((tmp_path / "o.json").read_text())["results"][0]
     assert (result["error"] == scrape.REFUSED) is refused
+
+
+def test_robots_rules_apply_at_the_redirect_destination(monkeypatch):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            redirect = self.path == "/start"
+            self.send_response(302 if redirect else 200)
+            if redirect:
+                self.send_header("Location", "/private")
+            body = b"User-agent: *\nDisallow: /private\n"
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = server.server_address
+    monkeypatch.setattr(
+        build,
+        "pinned_addrinfo",
+        lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 0, address)],
+    )
+    monkeypatch.setattr(scrape, "PAUSE_SECONDS", 0)
+    try:
+        with pytest.raises(scrape.Refused):
+            scrape.PageReader().read(f"http://news.example:{address[1]}/start")
+    finally:
+        server.shutdown()
+        server.server_close()
