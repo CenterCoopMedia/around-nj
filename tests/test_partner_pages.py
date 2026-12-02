@@ -117,9 +117,10 @@ def test_one_bad_page_date_does_not_stop_the_run(monkeypatch):
     assert (undated, unread) == (0, 1)
 
 
-def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path):
+@pytest.mark.parametrize("refused", [True, False])
+def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path, refused):
     def refuse(self, url):
-        raise ValueError("http 403")
+        raise scrape.Refused("http 403") if refused else ValueError("http 503")
 
     partner = [{"org": "A", "scrape": "https://a.example.org"}]
     (tmp_path / "config").mkdir()
@@ -129,6 +130,10 @@ def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path):
     monkeypatch.setattr(scrape, "scrape_home", lambda *_: pytest.fail("called"))
     monkeypatch.setattr(scrape.PageReader, "read", refuse)
     monkeypatch.setattr(sys, "argv", ["scrape", "--output", str(tmp_path / "o.json")])
-    scrape.main()
+    if refused:
+        scrape.main()
+    else:
+        with pytest.raises(SystemExit, match="every Firecrawl scrape failed"):
+            scrape.main()
     result = json.loads((tmp_path / "o.json").read_text())["results"][0]
-    assert result["error"] == scrape.REFUSED
+    assert (result["error"] == scrape.REFUSED) is refused

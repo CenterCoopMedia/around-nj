@@ -41,6 +41,10 @@ REFUSED = "site refuses our fetch"
 JSON_LD_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
 
 
+class Refused(ValueError):
+    """The site declines automated access, as opposed to being unreachable."""
+
+
 class PageParser(HTMLParser):
     """Collect links, meta values and JSON-LD text from one page."""
 
@@ -94,27 +98,33 @@ class PageReader:
                 rules = None
             self.robots[origin] = rules
         rules = self.robots[origin]
-        return rules is not None and rules.can_fetch(UA, url)
+        if rules is None:
+            raise ValueError("robots.txt unavailable")
+        return rules.can_fetch(UA, url)
 
     def read(self, url: str) -> PageParser:
         if not self.allowed(url):
-            raise ValueError("robots.txt refuses or is unavailable")
+            raise Refused("robots.txt refuses")
         time.sleep(PAUSE_SECONDS)
         status, body = fetch_url_bytes(url)
+        if status in (401, 402, 403, 451):
+            raise Refused(f"http {status}")
         if status != 200:
             raise ValueError(f"http {status}")
         page = PageParser()
         page.feed(body.decode("utf-8", "replace"))
         return page
 
-    def readable(self, url: str) -> bool:
-        """Firecrawl must not fetch a site that refuses our own client."""
+    def refusal(self, url: str) -> str | None:
+        """Why Firecrawl must not fetch this homepage, or None if it may."""
         try:
             self.read(url)
+        except Refused as exc:
+            print(f"  not sent to Firecrawl: {exc}", flush=True)
+            return REFUSED
         except Exception as exc:
-            print(f"  not sent to Firecrawl: {exc}"[:200], flush=True)
-            return False
-        return True
+            return f"homepage unreachable: {exc}"[:160]
+        return None
 
 
 def page_published(page: PageParser) -> str | None:
@@ -298,8 +308,8 @@ def main() -> None:
         print(f"scrape {partner['org']}: {url}", flush=True)
         if article_path:
             hit = read_home(url, article_path, reader)
-        elif not reader.readable(url):
-            hit = {"ok": False, "stories": [], "error": REFUSED}
+        elif refusal := reader.refusal(url):
+            hit = {"ok": False, "stories": [], "error": refusal}
         elif credits_out:
             hit = {"ok": False, "stories": [], "error": NO_CREDITS}
         else:
@@ -314,6 +324,8 @@ def main() -> None:
         hit["stories"], undated, unread = date_stories(hit["stories"], reader)
         if undated or unread:
             print(f"  left out {undated} undated and {unread} unread articles")
+        # One outlet failing is a log line, not a notice: the job runs twice a day
+        # and its notice is for a method that fails at every site it tried.
         if found and unread == found:
             hit = {"ok": False, "stories": [], "error": "no article page was readable"}
         results.append(
