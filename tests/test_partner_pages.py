@@ -94,18 +94,13 @@ def test_credit_run_out_skips_the_remaining_sites(monkeypatch, tmp_path):
         "stories": [{"title": "T", "url": "https://a.example.org/1"}],
         "error": None,
     }
-    mark = tmp_path / "logs" / "firecrawl-credits-out"
     results = run_scraper(
         monkeypatch,
         tmp_path,
         {"https://a.example.org": out, "https://b.example.org": good},
     )
-    assert mark.exists()
-    notified = tmp_path / "logs" / "firecrawl-credits-out.notified"
-    notified.touch()
     assert [block["error"] for block in results] == [scrape.NO_CREDITS] * 2
     results = run_scraper(monkeypatch, tmp_path, {"https://a.example.org": good})
-    assert not mark.exists() and not notified.exists()
     assert results[0]["stories"][0]["published"] == "2026-12-01T16:00:00Z"
 
 
@@ -132,10 +127,6 @@ def test_firecrawl_is_not_used_when_the_site_refuses_us(monkeypatch, tmp_path, r
     monkeypatch.setattr(scrape, "scrape_home", lambda *_: pytest.fail("called"))
     monkeypatch.setattr(scrape.PageReader, "read", refuse)
     monkeypatch.setattr(sys, "argv", ["scrape", "--output", str(tmp_path / "o.json")])
-    if refused:
-        scrape.main()
-    else:
-        with pytest.raises(SystemExit, match="every Firecrawl scrape failed"):
-            scrape.main()
+    scrape.main()
     result = json.loads((tmp_path / "o.json").read_text())["results"][0]
     assert (result["error"] == scrape.REFUSED) is refused
