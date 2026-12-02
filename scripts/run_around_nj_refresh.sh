@@ -30,14 +30,23 @@ fi
 SCRAPED="${ROOT}/drafts/scraped_headlines.json"
 SNAPSHOT="${ROOT}/drafts/snapshot.html"
 
+CREDITS_MARK="${ROOT}/logs/firecrawl-credits-out"
+credits_known=0
+if [ -f "$CREDITS_MARK" ]; then credits_known=1; fi
 set +e
-"$PYTHON" "${ROOT}/scripts/scrape_partner_homepages.py" --output "$SCRAPED"
+timeout 30m "$PYTHON" "${ROOT}/scripts/scrape_partner_homepages.py" --output "$SCRAPED"
 scrape_status=$?
 set -e
 scrape_context=""
 if [ "$scrape_status" -ne 0 ]; then
   scrape_context=" Partner scrape also failed (exit $scrape_status); partners without RSS are missing."
 fi
+# The scraper keeps this file while credits are out, so the notice goes once.
+credits_notice=""
+if [ "$credits_known" -eq 0 ] && [ -f "$CREDITS_MARK" ]; then
+  credits_notice=" Firecrawl credits are used up; partner sites that need it are skipped until credits return."
+fi
+scrape_context="${scrape_context}${credits_notice}"
 BUILD_ARGS=(--output "$SNAPSHOT")
 if [ "$scrape_status" -eq 0 ] && [ -f "$SCRAPED" ]; then
   BUILD_ARGS+=(--scraped-json "$SCRAPED")
@@ -69,5 +78,7 @@ fi
 # A total scrape failure drops partners without RSS feeds and needs repair.
 # Wait for later stages so a build/publish failure is the single alert this run.
 if [ "$scrape_status" -ne 0 ]; then
-  notify "Around New Jersey partner scrape failed (exit $scrape_status). RSS snapshot still built. Check scraper configuration and source failures; partners without RSS are missing."
+  notify "Around New Jersey partner scrape failed (exit $scrape_status). RSS snapshot still built. Check scraper configuration and source failures; partners without RSS are missing.$credits_notice"
+elif [ -n "$credits_notice" ]; then
+  notify "Around New Jersey:$credits_notice"
 fi

@@ -72,3 +72,36 @@ def test_refresh_alerts(tmp_path, scrape, build, publish, runtime, expected_rc, 
         assert "partners without RSS are missing" in messages[0]
     if scrape and not build:
         assert "RSS snapshot still built" in result.stderr
+
+
+def test_credit_notice_is_sent_once(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    entry = scripts / SCRIPT.name
+    entry.write_text(
+        SCRIPT.read_text().replace(
+            'LOCK="/tmp/around-nj-refresh.lock"', f'LOCK="{tmp_path}/refresh.lock"'
+        )
+    )
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    mark = tmp_path / "logs" / "firecrawl-credits-out"
+    python.write_text(f'#!/bin/sh\ncase "$1" in *scrape*) touch "{mark}";; esac\n')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    notifier = bin_dir / "jawn-ops"
+    notifier.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_NOTICES"\n')
+    for path in (python, notifier):
+        path.chmod(0o755)
+    notices = tmp_path / "notices"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "AROUND_NJ_PUBLISH": "0",
+        "TEST_NOTICES": str(notices),
+    }
+    for _ in range(2):
+        subprocess.run(["bash", str(entry)], env=env, check=True, timeout=10)
+    messages = notices.read_text().splitlines()
+    assert len(messages) == 1
+    assert "credits are used up" in messages[0]

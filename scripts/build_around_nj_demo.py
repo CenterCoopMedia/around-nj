@@ -171,9 +171,11 @@ def fetch_url_bytes(
             return fetch_url_bytes(urljoin(url, location), hops + 1, deadline)
         chunks: list[bytes] = []
         size = 0
-        while True:
+        # At the end of a "Connection: close" body, http.client closes the
+        # socket, so another settimeout would raise EBADF after a full read.
+        while not response.isclosed():
             sock.settimeout(remaining_timeout(deadline))
-            chunk = response.read(65536)
+            chunk = response.read1(65536)
             if not chunk:
                 break
             size += len(chunk)
@@ -663,9 +665,6 @@ def main() -> None:
             scraped = {}
         cutoff = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
         future_limit = datetime.now(timezone.utc) + timedelta(hours=1)
-        scraped_at = parse_when({"published": scraped.get("generated_at")})
-        if scraped_at is None:
-            scraped_at = datetime.now(timezone.utc)
         for block in scraped.get("results") or []:
             org = str(block.get("org") or "Scrape")
             if block.get("ok") and block.get("url"):
@@ -679,9 +678,7 @@ def main() -> None:
                     dropped += 1
                     continue
                 when = parse_when({"published": item.get("published")})
-                if when is None:
-                    when = scraped_at
-                if when < cutoff or when > future_limit:
+                if when is None or when < cutoff or when > future_limit:
                     dropped += 1
                     continue
                 stories.append(

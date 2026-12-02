@@ -27,6 +27,12 @@ It uses official NJ PBS marks: the white-and-blue horizontal logo on navy, PBS S
 
 Some invitation-list outlets have no RSS, a JavaScript homepage, or a blocked feed. Those rows can set `"scrape": "https://..."`. The refresh job uses Firecrawl to extract recent headlines from the homepage and merges them into the snapshot.
 
+A row that also sets `"article_path"` is read by plain fetch, with no Firecrawl and no model: the job takes homepage links whose path contains that text. Central Desi and New Jersey Hills use it.
+
+Every headline from a homepage needs a date from its own article page (`article:published_time` or `datePublished`). The job reads those pages with the builder's named user agent, follows `robots.txt`, and pauses one second between requests. An item without a date is left out. Firecrawl supplies titles and links only.
+
+When Firecrawl credits run out, the job skips the remaining Firecrawl sites, writes one log line, and creates `logs/firecrawl-credits-out`. The first run that creates the file sends one notice. The next successful Firecrawl scrape removes it.
+
 Skip Facebook pages, scanners, and outlets with no public homepage for now. Firecrawl is authenticated on officejawn via `FIRECRAWL_API_KEY` / `pass claude/api/firecrawl`.
 
 ```bash
