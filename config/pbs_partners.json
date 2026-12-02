@@ -153,7 +153,8 @@
     "kind": "news",
     "rss": null,
     "star_domain": null,
-    "scrape": "https://www.newjerseyhills.com"
+    "scrape": "https://www.newjerseyhills.com/",
+    "article_path": "/article_"
   },
   {
     "org": "New Jersey Urban News",
@@ -240,9 +241,8 @@
     "invite": "Black In Jersey",
     "home": "https://blackinjersey.com",
     "kind": "news",
-    "rss": null,
-    "star_domain": null,
-    "scrape": "https://blackinjersey.com"
+    "rss": "https://www.blackinjersey.com/feed/",
+    "star_domain": null
   },
   {
     "org": "Four Oranges",
@@ -260,7 +260,8 @@
     "kind": "news",
     "rss": null,
     "star_domain": null,
-    "scrape": "https://centraldesi.com"
+    "scrape": "https://centraldesi.beehiiv.com/",
+    "article_path": "/p/"
   },
   {
     "org": "Central New Jersey Network",

@@ -112,8 +112,9 @@ def remaining_timeout(deadline: float) -> float:
 
 
 def fetch_url_bytes(
-    url: str, hops: int = 0, deadline: float | None = None
+    url: str, hops: int = 0, deadline: float | None = None, check=None
 ) -> tuple[int, bytes]:
+    """Fetch a URL. check(url) runs before each hop and may raise to stop it."""
     if hops > MAX_REDIRECTS:
         raise ValueError("too many redirects")
     if deadline is None:
@@ -121,6 +122,11 @@ def fetch_url_bytes(
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("blocked host")
+    if check is not None:
+        started = time.monotonic()
+        check(url)
+        # The check has its own time limit; it does not use up this one.
+        deadline += time.monotonic() - started
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     last_error: Exception | None = None
     sock = None
@@ -168,12 +174,14 @@ def fetch_url_bytes(
             location = response.getheader("Location")
             if not location:
                 raise ValueError("redirect without location")
-            return fetch_url_bytes(urljoin(url, location), hops + 1, deadline)
+            return fetch_url_bytes(urljoin(url, location), hops + 1, deadline, check)
         chunks: list[bytes] = []
         size = 0
-        while True:
+        # At the end of a "Connection: close" body, http.client closes the
+        # socket, so another settimeout would raise EBADF after a full read.
+        while not response.isclosed():
             sock.settimeout(remaining_timeout(deadline))
-            chunk = response.read(65536)
+            chunk = response.read1(65536)
             if not chunk:
                 break
             size += len(chunk)
@@ -663,9 +671,6 @@ def main() -> None:
             scraped = {}
         cutoff = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
         future_limit = datetime.now(timezone.utc) + timedelta(hours=1)
-        scraped_at = parse_when({"published": scraped.get("generated_at")})
-        if scraped_at is None:
-            scraped_at = datetime.now(timezone.utc)
         for block in scraped.get("results") or []:
             org = str(block.get("org") or "Scrape")
             if block.get("ok") and block.get("url"):
@@ -679,9 +684,7 @@ def main() -> None:
                     dropped += 1
                     continue
                 when = parse_when({"published": item.get("published")})
-                if when is None:
-                    when = scraped_at
-                if when < cutoff or when > future_limit:
+                if when is None or when < cutoff or when > future_limit:
                     dropped += 1
                     continue
                 stories.append(
