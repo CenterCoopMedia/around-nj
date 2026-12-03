@@ -77,8 +77,7 @@
     "home": "https://njbmagazine.com",
     "kind": "news",
     "rss": null,
-    "star_domain": null,
-    "scrape": "https://njbmagazine.com"
+    "star_domain": null
   },
   {
     "org": "TAPinto (network)",
@@ -86,8 +85,7 @@
     "home": "https://www.tapinto.net",
     "kind": "news",
     "rss": "https://www.tapinto.net/articles.atom",
-    "star_domain": "tapinto.net",
-    "scrape": "https://www.tapinto.net"
+    "star_domain": "tapinto.net"
   },
   {
     "org": "TAPinto Fair Lawn / Glen Rock / Ridgewood / Hawthorne",
@@ -143,8 +141,7 @@
     "home": "https://www.cranfordradio.com",
     "kind": "audio",
     "rss": null,
-    "star_domain": null,
-    "scrape": "https://www.cranfordradio.com"
+    "star_domain": null
   },
   {
     "org": "New Jersey Hills Media Group",
@@ -250,8 +247,7 @@
     "home": "https://fouroranges.com",
     "kind": "news",
     "rss": null,
-    "star_domain": null,
-    "scrape": "https://fouroranges.com"
+    "star_domain": null
   },
   {
     "org": "Central Desi",
@@ -269,8 +265,7 @@
     "home": "https://www.cnjn.org",
     "kind": "video",
     "rss": null,
-    "star_domain": null,
-    "scrape": "https://www.cnjn.org"
+    "star_domain": null
   },
   {
     "org": "CGNet Swara",

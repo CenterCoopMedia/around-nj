@@ -567,7 +567,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--scraped-json",
-        help="Optional Firecrawl homepage scrape output to merge",
+        help="Optional partner homepage scrape output to merge",
     )
     args = parser.parse_args()
 
