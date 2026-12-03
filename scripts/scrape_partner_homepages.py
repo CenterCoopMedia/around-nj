@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Collect recent headlines from partner homepages that have no usable RSS.
 
-A row with "article_path" is read by plain fetch. Other rows use Firecrawl to
-find the links. Either way the date comes from the article page itself; an item
+A plain fetch reads each "scrape" homepage and keeps links whose path contains
+the row's "article_path". The date comes from the article page itself; an item
 whose page gives no date is left out.
 """
 
@@ -10,11 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -31,13 +28,8 @@ from build_around_nj_demo import (  # noqa: E402
     valid_story_link,
 )
 
-PASS_GET = Path.home() / ".claude" / "pass-get"
-FIRECRAWL_PASS = "claude/api/firecrawl"
-TIMEOUT_SECONDS = 120
 MAX_ARTICLES = 15
 PAUSE_SECONDS = 1.0
-NO_CREDITS = "no firecrawl credits"
-REFUSED = "site refuses our fetch"
 JSON_LD_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
 
 
@@ -115,21 +107,6 @@ class PageReader:
         page.feed(body.decode("utf-8", "replace"))
         return page
 
-    def refusal(self, url: str) -> str | None:
-        """Why Firecrawl must not fetch this homepage, or None if it may.
-
-        Required rule: no paid or cloud fetch of a site that refuses us. A site
-        that is briefly unreachable is also skipped for that run and logged.
-        """
-        try:
-            self.read(url)
-        except Refused as exc:
-            print(f"  not sent to Firecrawl: {exc}", flush=True)
-            return REFUSED
-        except Exception as exc:
-            return f"homepage unreachable: {exc}"[:160]
-        return None
-
 
 def page_published(page: PageParser) -> str | None:
     """Return the article page's own publication date, or None."""
@@ -186,89 +163,6 @@ def read_home(url: str, article_path: str, reader: PageReader) -> dict:
     return {"ok": True, "stories": stories, "error": None}
 
 
-def load_api_key() -> None:
-    if os.environ.get("FIRECRAWL_API_KEY"):
-        return
-    if not PASS_GET.exists():
-        return
-    try:
-        key = (
-            subprocess.check_output(
-                [str(PASS_GET), FIRECRAWL_PASS],
-                timeout=8,
-                stderr=subprocess.DEVNULL,
-            )
-            .decode()
-            .strip()
-        )
-    except Exception:
-        return
-    if key:
-        os.environ["FIRECRAWL_API_KEY"] = key
-
-
-def parse_firecrawl_payload(data: object) -> list[dict]:
-    if not isinstance(data, dict):
-        return []
-    nested = data.get("json") if isinstance(data.get("json"), dict) else {}
-    stories = data.get("stories") or nested.get("stories") or []
-    if not isinstance(stories, list):
-        return []
-    out = []
-    for item in stories:
-        if not isinstance(item, dict):
-            continue
-        title = " ".join(str(item.get("title") or "").split()).strip()
-        url = valid_story_link(str(item.get("url") or "").strip())
-        if not title or not url:
-            continue
-        out.append({"title": title, "url": url})
-    return out
-
-
-def scrape_home(url: str, schema: Path) -> dict:
-    with tempfile.TemporaryDirectory(prefix="around-nj-fc-") as tmp:
-        out = Path(tmp) / "out.json"
-        cmd = [
-            "firecrawl",
-            "scrape",
-            url,
-            "--only-main-content",
-            "--wait-for",
-            "2500",
-            "--format",
-            "json",
-            "--schema-file",
-            str(schema),
-            "-o",
-            str(out),
-        ]
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=TIMEOUT_SECONDS,
-                env=os.environ.copy(),
-            )
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "stories": [], "error": "timeout"}
-        except OSError as exc:
-            return {"ok": False, "stories": [], "error": type(exc).__name__}
-        if proc.returncode != 0 or not out.exists():
-            err = (proc.stderr or proc.stdout or "scrape failed").strip().splitlines()
-            if any("insufficient credits" in line.lower() for line in err):
-                return {"ok": False, "stories": [], "error": NO_CREDITS}
-            safe = err[-1][:160] if err else "scrape failed"
-            return {"ok": False, "stories": [], "error": safe}
-        try:
-            payload = json.loads(out.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return {"ok": False, "stories": [], "error": "invalid json"}
-        stories = parse_firecrawl_payload(payload)
-        return {"ok": True, "stories": stories, "error": None}
-
-
 def write_results(out: Path, results: list[dict]) -> None:
     """Write after each partner, so a timeout keeps the completed ones."""
     payload = {
@@ -291,12 +185,10 @@ def main() -> None:
         "--limit", type=int, default=0, help="Scrape at most N sites (0=all)"
     )
     args = parser.parse_args()
-    load_api_key()
 
     partners = json.loads(
         (ROOT / "config" / "pbs_partners.json").read_text(encoding="utf-8")
     )
-    schema = ROOT / "config" / "headline_schema.json"
     targets = []
     for partner in partners:
         if partner.get("snapshot") is False:
@@ -311,23 +203,10 @@ def main() -> None:
     out = Path(args.output)
     results = []
     reader = PageReader()
-    credits_out = False
     for partner in targets:
         url = partner["scrape"]
-        article_path = partner.get("article_path")
         print(f"scrape {partner['org']}: {url}", flush=True)
-        if article_path:
-            hit = read_home(url, article_path, reader)
-        elif refusal := reader.refusal(url):
-            hit = {"ok": False, "stories": [], "error": refusal}
-        elif credits_out:
-            hit = {"ok": False, "stories": [], "error": NO_CREDITS}
-        else:
-            try:
-                hit = scrape_home(url, schema)
-            except Exception as exc:
-                hit = {"ok": False, "stories": [], "error": type(exc).__name__}
-            credits_out = hit["error"] == NO_CREDITS
+        hit = read_home(url, partner["article_path"], reader)
         found = min(len(hit["stories"]), MAX_ARTICLES)
         hit["stories"], undated, unread = date_stories(hit["stories"], reader)
         if undated or unread:
@@ -355,9 +234,6 @@ def main() -> None:
         write_results(out, results)
 
     print(f"wrote {out}")
-    if credits_out:
-        skipped = sum(block["error"] == NO_CREDITS for block in results)
-        print(f"firecrawl credits are used up: skipped {skipped} partner sites")
     if targets and not any(block["ok"] for block in results):
         raise SystemExit("every configured scrape failed")
 
